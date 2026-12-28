@@ -1,0 +1,37 @@
+{
+  "name": "@pos/server",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",
+    "start": "tsx src/index.ts",
+    "backup": "tsx src/backup-cli.ts backup",
+    "backup:verify": "tsx src/backup-cli.ts verify",
+    "restore": "tsx src/backup-cli.ts restore",
+    "db:generate": "drizzle-kit generate",
+    "typecheck": "tsc -p .",
+    "lint": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.0.0",
+    "@fastify/multipart": "^10.1.9",
+    "@fastify/websocket": "^11.0.0",
+    "@pos/contracts": "workspace:*",
+    "better-sqlite3": "^12.0.0",
+    "drizzle-orm": "^0.44.0",
+    "fastify": "^5.4.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.0",
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.18.0",
+    "drizzle-kit": "^0.31.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0",
+    "ws": "^8.18.0"
+  }
+}

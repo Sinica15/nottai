@@ -1,0 +1,37 @@
+{
+  "name": "personal-os",
+  "private": true,
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev:server": "pnpm --filter @pos/server dev",
+    "dev:runner": "pnpm --filter @pos/agent-runner dev",
+    "dev:desktop": "pnpm --filter @pos/desktop tauri dev",
+    "dev:desktop:web": "pnpm --filter @pos/desktop dev",
+    "dev:mobile": "pnpm --filter @pos/mobile start",
+    "docker:up": "docker compose up --build -d",
+    "docker:down": "docker compose down",
+    "test": "turbo run test",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "dev:worker": "pnpm --filter @pos/worker dev",
+    "dev:telegram": "pnpm --filter @pos/telegram-bot dev",
+    "import:telegram": "pnpm --filter @pos/telegram-bot run import:telegram",
+    "docker:runner": "docker compose --profile runner up --build -d",
+    "e2e": "cd scripts && node --env-file=../.env --import tsx e2e.ts",
+    "check:mcp": "cd scripts && node --env-file=../.env --import tsx mcp-check.ts",
+    "build:desktop": "bash scripts/build-desktop.sh",
+    "build:android": "bash scripts/build-android.sh",
+    "import:voicetrack": "cd scripts && node --env-file=../.env --experimental-sqlite --import tsx import-voicetrack.ts",
+    "import:telegram-tgx": "cd scripts && node --env-file=../.env --import tsx import-telegram-tgx.ts",
+    "categorize:inbox": "cd scripts && node --env-file=../.env --import tsx categorize-inbox.ts",
+    "import:notion": "cd scripts && node --env-file=../.env --import tsx import-notion.ts",
+    "relink:attachments": "cd scripts && node --env-file=../.env --import tsx relink-attachments.ts"
+  },
+  "devDependencies": {
+    "turbo": "^2.5.0",
+    "typescript": "^5.9.0"
+  }
+}

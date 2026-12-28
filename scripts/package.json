@@ -1,0 +1,1 @@
+{ "name": "@pos/scripts", "private": true, "type": "module", "devDependencies": { "tsx": "^4.20.0", "@types/node": "^24.0.0" }, "dependencies": { "@pos/api-client": "workspace:*", "@pos/contracts": "workspace:*", "@pos/mcp-server": "workspace:*", "@modelcontextprotocol/sdk": "^1.20.0" } }

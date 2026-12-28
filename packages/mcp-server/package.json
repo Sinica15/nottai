@@ -1,0 +1,11 @@
+{
+  "name": "@pos/mcp-server",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/lib.ts", "./server": "./src/index.ts" },
+  "bin": { "pos-mcp": "./src/index.ts" },
+  "scripts": { "start": "tsx src/index.ts", "typecheck": "tsc -p .", "lint": "tsc -p .", "test": "vitest run" },
+  "dependencies": { "@modelcontextprotocol/sdk": "^1.20.0", "@pos/contracts": "workspace:*", "tsx": "^4.20.0", "zod": "^4.0.0" },
+  "devDependencies": { "@types/node": "^24.0.0", "typescript": "^5.9.0", "vitest": "^3.2.0" }
+}

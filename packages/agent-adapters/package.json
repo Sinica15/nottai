@@ -1,0 +1,10 @@
+{
+  "name": "@pos/agent-adapters",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc -p .", "test": "vitest run", "lint": "tsc -p ." },
+  "dependencies": { "@pos/contracts": "workspace:*" },
+  "devDependencies": { "@types/node": "^24.0.0", "typescript": "^5.9.0", "vitest": "^3.2.0" }
+}

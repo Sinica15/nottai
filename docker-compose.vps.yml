@@ -1,0 +1,25 @@
+# Production overlay (NOT deployed anywhere yet):
+#   docker compose -f docker-compose.yml -f docker-compose.vps.yml up -d --build
+# Only Caddy (80/443) is public; the API listens on loopback only. Set POS_DOMAIN in .env.
+services:
+  server:
+    ports: !override
+      - "127.0.0.1:8787:8787"
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      POS_DOMAIN: ${POS_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infrastructure/vps/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+volumes:
+  caddy-data:
+  caddy-config:

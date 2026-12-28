@@ -1,0 +1,10 @@
+{
+  "name": "@pos/contracts",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc -p .", "test": "vitest run --passWithNoTests", "lint": "tsc -p ." },
+  "dependencies": { "zod": "^4.0.0" },
+  "devDependencies": { "typescript": "^5.9.0", "vitest": "^3.2.0" }
+}

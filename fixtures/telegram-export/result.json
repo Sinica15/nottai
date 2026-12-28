@@ -1,0 +1,11 @@
+{
+  "name": "Synthetic fixture (not a real chat)", "type": "personal_chat", "id": 777,
+  "messages": [
+    {"id": 1, "type": "service", "date": "2024-03-01T09:00:00", "action": "join_group"},
+    {"id": 2, "type": "message", "date": "2024-03-01T10:00:00", "date_unixtime": "1709287200", "from": "Me", "from_id": "user1", "text": "Идея: сделать умную лампу из старого проектора"},
+    {"id": 3, "type": "message", "date": "2024-03-01T10:05:00", "date_unixtime": "1709287500", "from": "Me", "from_id": "user1", "text": ["ссылка: ", {"type": "link", "text": "https://example.com/lamp"}]},
+    {"id": 4, "type": "message", "date": "2024-03-02T08:00:00", "date_unixtime": "1709366400", "from": "Me", "from_id": "user1", "text": "", "file": "voice_messages/audio_1.ogg", "media_type": "voice_message", "mime_type": "audio/ogg"},
+    {"id": 5, "type": "message", "date": "2024-03-02T09:00:00", "date_unixtime": "1709370000", "from": "Bob", "from_id": "user2", "forwarded_from": "Bob", "text": "купить паяльник", "photo": "photos/photo_1.png"},
+    {"id": 6, "type": "message", "date": "2024-03-02T09:30:00", "date_unixtime": "1709371800", "from": "Me", "from_id": "user1", "text": "", "photo": "(File not included. Change data export settings to download.)"}
+  ]
+}

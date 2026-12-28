@@ -1,0 +1,160 @@
+{
+  "components": [
+    {
+      "id": "ffmpeg",
+      "name": "ffmpeg",
+      "kind": "binary",
+      "group": "transcribe",
+      "description": "Достаёт звук из аудио и видео перед расшифровкой. Сборка Martin Riedl (статическая, лицензия GPLv3), 9.1.",
+      "artifacts": {
+        "macos-aarch64": {
+          "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip",
+          "sha256": "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1",
+          "size": 28623086,
+          "file": "ffmpeg",
+          "archive": "zip",
+          "entry": "ffmpeg",
+          "executable": true
+        }
+      }
+    },
+    {
+      "id": "yt-dlp",
+      "name": "yt-dlp",
+      "kind": "binary",
+      "group": "video",
+      "description": "Скачивает короткие видео по ссылке: Instagram Reels, TikTok, YouTube Shorts и ещё сотни сайтов. Открытый проект yt-dlp (Unlicense), версия 2026.12.12. Только публичные ссылки, без входа в аккаунты.",
+      "artifacts": {
+        "macos-aarch64": {
+          "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_macos",
+          "sha256": "1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619",
+          "size": 37929376,
+          "file": "yt-dlp",
+          "executable": true
+        }
+      }
+    },
+    {
+      "id": "whisper-model-tiny",
+      "name": "Whisper · tiny",
+      "kind": "model",
+      "group": "transcribe",
+      "description": "Самая лёгкая и быстрая модель, качество заметно ниже.",
+      "artifacts": {
+        "any": {
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin",
+          "sha256": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+          "size": 77691713,
+          "file": "ggml-tiny.bin"
+        }
+      },
+      "family": "whisper",
+      "variant": "tiny"
+    },
+    {
+      "id": "whisper-model-base",
+      "name": "Whisper · base",
+      "kind": "model",
+      "group": "transcribe",
+      "description": "Разумный минимум для расшифровки голосовых.",
+      "artifacts": {
+        "any": {
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
+          "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+          "size": 147951465,
+          "file": "ggml-base.bin"
+        }
+      },
+      "family": "whisper",
+      "variant": "base"
+    },
+    {
+      "id": "whisper-model-small",
+      "name": "Whisper · small",
+      "kind": "model",
+      "group": "transcribe",
+      "description": "Заметно точнее base, медленнее.",
+      "artifacts": {
+        "any": {
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
+          "sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+          "size": 487601967,
+          "file": "ggml-small.bin"
+        }
+      },
+      "family": "whisper",
+      "variant": "small"
+    },
+    {
+      "id": "whisper-model-medium",
+      "name": "Whisper · medium",
+      "kind": "model",
+      "group": "transcribe",
+      "description": "Высокое качество, тяжёлая и медленная.",
+      "artifacts": {
+        "any": {
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin",
+          "sha256": "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208",
+          "size": 1533763059,
+          "file": "ggml-medium.bin"
+        }
+      },
+      "family": "whisper",
+      "variant": "medium"
+    },
+    {
+      "id": "sd-engine",
+      "name": "stable-diffusion.cpp",
+      "kind": "binary",
+      "group": "images",
+      "description": "Движок генерации картинок (консольная сборка stable-diffusion.cpp, MIT, Metal). Нужен вместе с одной из моделей ниже.",
+      "note": "Сборка leejet/stable-diffusion.cpp master-1257-9496c7b для macOS arm64.",
+      "artifacts": {
+        "macos-aarch64": {
+          "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1257-9496c7b/sd-master-9496c7b-bin-Darwin-macOS-26.7.3-arm64.zip",
+          "sha256": "be02749c19bd19c6d04940f693a2ec16ce8afc6f842fc307d7c598764fd256fc",
+          "size": 48689355,
+          "file": "sd-cli",
+          "archive": "zip",
+          "entry": "sd-cli|sd",
+          "executable": true,
+          "extract_all": true
+        }
+      }
+    },
+    {
+      "id": "sd-model-sdxs",
+      "name": "SDXS-512",
+      "kind": "model",
+      "group": "images",
+      "family": "sd",
+      "variant": "sdxs",
+      "description": "Самая маленькая и быстрая: картинка за 1 шаг, 512×512. Для обложек-превью достаточно, детали простые. Лицензия OpenRAIL++.",
+      "artifacts": {
+        "any": {
+          "url": "https://huggingface.co/concedo/sdxs-512-tinySDdistilled-GGUF/resolve/main/sdxs-512-tinySDdistilled_Q8_0.gguf",
+          "sha256": "409ab23582ee074c6b9d5395784fc0741b0599fb9d138686c69087c71678eb6a",
+          "size": 682847200,
+          "file": "sdxs-512.gguf"
+        }
+      }
+    },
+    {
+      "id": "sd-model-turbo",
+      "name": "SD-Turbo",
+      "kind": "model",
+      "group": "images",
+      "family": "sd",
+      "variant": "turbo",
+      "description": "Заметно качественнее SDXS, но тяжелее и медленнее (несколько шагов). Лицензия Stability AI Community: личное использование свободно, коммерческое — по условиям лицензии.",
+      "artifacts": {
+        "any": {
+          "url": "https://huggingface.co/Green-Sky/SD-Turbo-GGUF/resolve/main/sd_turbo-f16-q8_0.gguf",
+          "sha256": "d50be7655f0a554cf8041c145d88b210bd5f3c545423119dee62ae08cae51580",
+          "size": 2023745376,
+          "file": "sd-turbo.gguf"
+        }
+      }
+    }
+  ]
+}

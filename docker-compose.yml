@@ -1,0 +1,63 @@
+# Backend only. Agent Runner, Desktop (Tauri) and Mobile (Expo) run natively on the host.
+name: personal-os   # pinned so named volumes survive the folder move
+services:
+  server:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/server.Dockerfile
+    ports:
+      - "8787:8787"
+    environment:
+      API_TOKEN: ${API_TOKEN:?set API_TOKEN in .env}
+      RUNNER_TOKEN: ${RUNNER_TOKEN:?set RUNNER_TOKEN in .env}
+      MCP_TOKEN: ${MCP_TOKEN:-}
+      MCP_WRITE: ${MCP_WRITE:-0}
+      ENGINE_URL: ${ENGINE_URL:-http://agent-engine:7800}
+      ENGINE_GATEWAY_TOKEN: ${ENGINE_GATEWAY_TOKEN:-}
+    volumes:
+      - pos-data:/data
+      - workspaces:/workspaces
+    restart: unless-stopped
+  # Linux runner with Claude Code inside. Start with: docker compose --profile runner up -d
+  # One-time login: docker compose run --rm -it runner claude auth login
+  runner:
+    profiles: ["runner"]
+    build:
+      context: .
+      dockerfile: infrastructure/docker/runner.Dockerfile
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      RUNNER_TOKEN: ${RUNNER_TOKEN:?set RUNNER_TOKEN in .env}
+      RUNNER_NAME: docker
+      MCP_TOKEN: ${MCP_TOKEN:-}
+      CLAUDE_ALLOWED_TOOLS: ${CLAUDE_ALLOWED_TOOLS:-Read,Glob,Grep}
+    volumes:
+      - claude-auth:/home/node/.claude
+      - workspaces:/workspaces
+    restart: unless-stopped
+  # Claudexor engine: runs Claude Code / Codex / ... through the user's own subscriptions. Private network only (no published port).
+  # Start: docker compose --profile engine up -d agent-engine
+  # One-time per harness (explicit user action): docker compose exec agent-engine claudexor harness install claude --yes
+  #                                              docker compose exec -it agent-engine claudexor profiles login claude default
+  agent-engine:
+    profiles: ["engine"]
+    build:
+      context: .
+      dockerfile: infrastructure/docker/engine.Dockerfile
+    environment:
+      ENGINE_GATEWAY_TOKEN: ${ENGINE_GATEWAY_TOKEN:?set ENGINE_GATEWAY_TOKEN in .env (openssl rand -hex 32)}
+    volumes:
+      - engine-home:/home/node
+      - workspaces:/workspaces
+    stop_grace_period: 30s
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+volumes:
+  engine-home:
+  pos-data:
+  claude-auth:
+  workspaces:
