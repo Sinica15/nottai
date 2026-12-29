@@ -43,6 +43,13 @@
       "when": 1797538774455,
       "tag": "0005_brown_nightshade",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798453714690,
+      "tag": "0006_quick_red_wolf",
+      "breakpoints": true
     }
   ]
 }

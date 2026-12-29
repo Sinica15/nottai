@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useApi } from "./api";
-import { useStore, type Section } from "./store";
+import { useStore, type Section, currentProject } from "./store";
 import { Calendar } from "./views/Calendar";
 import { ChatPanel } from "./views/ChatPanel";
 import { Inbox } from "./views/Inbox";
@@ -11,7 +11,7 @@ import { Today } from "./views/Today";
 import { SettingsPage } from "./views/SettingsPage";
 import { SidebarInfo } from "./views/SidebarInfo";
 import { Workspaces } from "./views/Workspaces";
-import { Settings as SettingsIcon, CalendarDays, CircleCheckBig, Compass, Inbox as InboxIcon, MessageSquare, StickyNote, Sun } from "lucide-react";
+import { Settings as SettingsIcon, CalendarDays, CircleCheckBig, Compass, Inbox as InboxIcon, MessageSquare, StickyNote, Sun, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import type { ReactNode } from "react";
 
 const NAV: { id: Section; label: string; icon: ReactNode }[] = [
@@ -34,16 +34,24 @@ function Settings() {
 
 export function App() {
   const s = useStore();
-  const [collapsed, setCollapsed] = useState(false);
+  const collapsed = s.navCollapsed, toggleNav = () => s.set({ navCollapsed: !collapsed });
   useEffect(() => s.start(), [s.token]);
-  useEffect(() => { document.documentElement.dataset.theme = s.theme; }, [s.theme]);
+  const project = currentProject(s), chatsLoaded = s.conversations.length > 0;
+  useEffect(() => { if (project && chatsLoaded) s.followProject(project); }, [project, chatsLoaded]);
+  // "auto" is resolved here: the board editor reads data-theme and only understands light or dark
+  useEffect(() => {
+    const system = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => { document.documentElement.dataset.theme = s.theme === "auto" ? (system.matches ? "dark" : "light") : s.theme; };
+    apply(); system.addEventListener("change", apply);
+    return () => system.removeEventListener("change", apply);
+  }, [s.theme]);
   const { data: inbox = [] } = useApi<unknown[]>("/api/inbox?status=new", !!s.token);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return;
       if (e.key === "k") { e.preventDefault(); s.set({ paletteOpen: !s.paletteOpen }); }
       else if (e.key === "j") { e.preventDefault(); s.set({ chatOpen: !s.chatOpen }); }
-      else if (e.key === "b") { e.preventDefault(); setCollapsed((c) => !c); }
+      else if (e.key === "b") { e.preventDefault(); toggleNav(); }
       else if (/^[1-7]$/.test(e.key)) { e.preventDefault(); s.set({ section: NAV[Number(e.key) - 1]!.id }); }
     };
     window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
@@ -59,9 +67,10 @@ export function App() {
   };
   const View = { today: Today, inbox: Inbox, calendar: Calendar, notes: Notes, workspaces: Workspaces, chats: Today, tasks: Tasks, settings: SettingsPage }[s.section];
   return (
-    <div className="shell" style={{ gridTemplateColumns: `${collapsed ? 52 : 200}px 1fr ${s.chatOpen ? `6px ${s.chatWidth}px` : "0px 0px"}` }}>
+    <div className="shell" style={{ gridTemplateColumns: `${collapsed ? 52 : 200}px 1fr ${s.chatOpen ? `6px ${s.chatWidth}px` : "0px 0px"}`, "--chatw": s.chatOpen ? `${s.chatWidth + 6}px` : "0px" } as React.CSSProperties}>
       <aside>
-        <div className="brand">{collapsed ? "P" : "Personal OS"}</div>
+        <div className="brand">{!collapsed && <span className="grow">Personal OS</span>}
+          <button title={(collapsed ? "Развернуть" : "Свернуть") + " панель (⌘B)"} onClick={toggleNav}>{collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}</button></div>
         <button className="ghost" onClick={() => s.set({ paletteOpen: true })}>{collapsed ? "⌘K" : "Search ⌘K"}</button>
         {NAV.map((n, i) => (
           <div key={n.id} className={"navitem " + (s.section === n.id ? "on" : "")} title={`⌘${i + 1}`} onClick={() => s.set({ section: n.id })}>

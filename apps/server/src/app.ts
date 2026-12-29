@@ -1,11 +1,12 @@
+import { noteTurn } from "./note-edit.js";
 import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
 import websocket from "@fastify/websocket";
 import {
   type Activity, type AgentEvent, type Conversation, type Message, type Run, type RunAssignment, type ToolCall,
-  CreateConversationInput, RunnerClaimInput, RunnerEventsInput, SendMessageInput,
+  CreateConversationInput, RunnerClaimInput, RunnerEventsInput, SendMessageInput, type StudioTurn,
 } from "@pos/contracts";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql, or } from "drizzle-orm";
 import Fastify from "fastify";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, chownSync, statSync, existsSync, readFileSync, rmSync } from "node:fs";
@@ -14,12 +15,30 @@ import { Readable } from "node:stream";
 import { buildContext, looksSecret } from "./context";
 import type { Db } from "./db";
 import { registerDomain } from "./domain";
+import { createStudio } from "./studio/service";
+import { folderNote } from "./studio/context";
+import { cleanProjectFolders } from "./research-cleanup";
 import { registerDevtools } from "./devtools";
 import { SearchIndex } from "./search";
 import { EngineBridge, EngineClient } from "./engine";
 import { LocalFileStorage, type FileStorage } from "./storage";
 import { Hub } from "./hub";
 import * as t from "./schema";
+
+/** How to research: left alone, an agent stops after a couple of searches and reads only their snippets. */
+const RESEARCH = `When the answer depends on current facts from the web (prices, schedules, availability, products, places, news), research before answering:
+- Search several times from different angles, in English and in the language the sources are likely written in.
+- Open the most promising pages (WebFetch) and take facts from the page, not from search snippets. If a page does not load, try another source.
+- For combinations (a route with a connection, a set of parts), look up each leg or part separately and assemble the options yourself.
+- Do not give up after the first empty results. Answer with concrete options; mark what you could not verify and say where to check it. Never invent times or prices.
+Skip all of this when the question does not need the web.`;
+
+/** Tells the agent what the chat can draw. */
+const CHAT_FORMAT = `The chat renders markdown tables and charts. Use a table to compare several things by several properties. When numbers are clearer as a picture, add a chart as a fenced block with one JSON object:
+\`\`\`chart
+{"type":"bar","title":"…","unit":"…","labels":["A","B"],"series":[{"name":"…","data":[1,2]}]}
+\`\`\`
+type is "bar" or "line"; every series has one number (or null) per label; one unit per chart. Only chart numbers you actually have.`;
 
 export interface AppConfig {
   apiToken: string;
@@ -36,6 +55,8 @@ export interface AppConfig {
   /** Directory that workspace folders must live under; enables files/git/terminal routes. */
   workspacesRoot?: string;
   execTimeoutMs?: number;
+  /** Days an unchanged download or clone stays in a project folder; 0 keeps everything. */
+  researchTtlDays?: number;
   /** Claudexor engine (gateway URL + token). Absent = engine features off; the server works without any LLM. */
   engine?: { url: string; token: string };
   /** Test seam: replace fetch used for engine calls (a labelled fake daemon). */
@@ -50,10 +71,6 @@ const safeEq = (a: string, b: string) => {
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
-const toConversation = (r: typeof t.conversations.$inferSelect): Conversation => ({
-  id: r.id, title: r.title, agent: r.agent as Conversation["agent"], workspaceDir: r.workspaceDir,
-  createdAt: r.createdAt, updatedAt: r.updatedAt,
-});
 const toToolCall = (r: typeof t.toolCalls.$inferSelect): ToolCall => ({
   id: r.id, messageId: r.messageId, name: r.name, input: JSON.parse(r.input), output: r.output,
   isError: !!r.isError, status: r.status as ToolCall["status"],
@@ -80,6 +97,22 @@ export function buildApp(db: Db, cfg: AppConfig) {
     const run = toRun(db.select().from(t.runs).where(eq(t.runs.id, rid)).get()!);
     hub.broadcast({ type: "run.updated", run });
   };
+  const projectOf = (conversationId: string) => db.select().from(t.relations).where(and(eq(t.relations.fromType, "conversation"), eq(t.relations.fromId, conversationId), eq(t.relations.toType, "workspace"))).get()?.toId ?? null;
+  /** A chat nobody named is called by what it was started with. */
+  const titleOf = (r: typeof t.conversations.$inferSelect) => {
+    if (r.title !== "New chat") return r.title;
+    const first = db.select({ content: t.messages.content }).from(t.messages)
+      .where(and(eq(t.messages.conversationId, r.id), eq(t.messages.role, "user"))).orderBy(asc(t.messages.createdAt)).limit(1).get()?.content.replace(/\s+/g, " ").trim();
+    return !first ? r.title : first.length > 60 ? first.slice(0, 59) + "…" : first;
+  };
+  const toConversation = (r: typeof t.conversations.$inferSelect): Conversation => ({
+    id: r.id, title: titleOf(r), agent: r.agent as Conversation["agent"], workspaceDir: r.workspaceDir, workspaceId: projectOf(r.id),
+    createdAt: r.createdAt, updatedAt: r.updatedAt,
+  });
+  const bindToProject = (conversationId: string, workspaceId: string) => {
+    db.insert(t.relations).values({ id: id(), fromType: "conversation", fromId: conversationId, toType: "workspace", toId: workspaceId, kind: "part_of", createdAt: now() }).run();
+    hub.broadcast({ type: "entity.changed", entity: "workspace", id: workspaceId, op: "update" });
+  };
   const touchConversation = (cid: string) => {
     db.update(t.conversations).set({ updatedAt: now() }).where(eq(t.conversations.id, cid)).run();
     hub.broadcast({ type: "conversation.updated", conversation: toConversation(db.select().from(t.conversations).where(eq(t.conversations.id, cid)).get()!) });
@@ -93,12 +126,17 @@ export function buildApp(db: Db, cfg: AppConfig) {
     const msgStatus = status === "completed" ? "complete" : status;
     db.update(t.messages).set({ status: msgStatus }).where(eq(t.messages.id, run.assistantMessageId)).run();
     if (error) db.update(t.messages).set({ content: sql`${t.messages.content} || ${"\n\n⚠️ " + error}` }).where(eq(t.messages.id, run.assistantMessageId)).run();
+    // A cancelled or failed run can leave a search "in progress" forever: close it.
+    db.update(t.toolCalls).set({ status: "completed" }).where(and(eq(t.toolCalls.runId, rid), eq(t.toolCalls.status, "running"))).run();
     const am = getMessage(run.assistantMessageId);
     if (am.content) search.upsert("message", am.id, am.content.slice(0, 60), am.content);
     hub.broadcast({ type: "message.updated", message: am });
     emitRun(rid);
     touchConversation(run.conversationId);
+    if (studio) void studio.onRunText(rid, am.content, true, status === "completed" ? followUp : undefined);
   };
+
+  let studio: ReturnType<typeof createStudio>;
 
   // ---- reaper: runs whose runner went silent ----
   const reaper = setInterval(() => {
@@ -108,6 +146,19 @@ export function buildApp(db: Db, cfg: AppConfig) {
   }, 5_000);
   reaper.unref();
   app.addHook("onClose", async () => clearInterval(reaper));
+  const ttlDays = cfg.researchTtlDays ?? 3;
+  if (cfg.workspacesRoot && ttlDays > 0) {
+    const sweep = () => {
+      // never pull files from under a running agent
+      const busy = new Set(db.select({ dir: t.engineThreads.workspaceRoot }).from(t.engineThreads)
+        .innerJoin(t.runs, eq(t.runs.conversationId, t.engineThreads.conversationId)).where(eq(t.runs.status, "running")).all().map((r) => r.dir ?? ""));
+      const removed = cleanProjectFolders(cfg.workspacesRoot!.replace(/\/$/, ""), ttlDays * 86_400_000, busy);
+      if (removed.length) app.log.info({ removed }, "project folders: removed old downloads");
+    };
+    const cleaner = setInterval(sweep, 3_600_000); cleaner.unref?.();
+    app.addHook("onReady", async () => sweep());
+    app.addHook("onClose", async () => clearInterval(cleaner));
+  }
 
   // ---- Claudexor engine bridge ----
   const engine = cfg.engine ? new EngineBridge(db, new EngineClient(cfg.engine, cfg.engineFetch), {
@@ -203,17 +254,49 @@ export function buildApp(db: Db, cfg: AppConfig) {
 
   // ---- client API ----
   app.get("/api/conversations", async () =>
-    db.select().from(t.conversations).orderBy(desc(t.conversations.updatedAt)).all().map(toConversation));
+    // a chat nothing was ever said in is not worth showing
+    db.select().from(t.conversations).where(sql`exists (select 1 from ${t.messages} where ${t.messages.conversationId} = ${t.conversations.id})`)
+      .orderBy(desc(t.conversations.updatedAt)).all().map(toConversation));
 
   app.post("/api/conversations", async (req, reply) => {
     const input = CreateConversationInput.safeParse(req.body ?? {});
     if (!input.success) return reply.code(400).send({ error: input.error.message });
     const ts = now();
-    const row = { id: id(), ...input.data, createdAt: ts, updatedAt: ts };
+    const { workspaceId, ...data } = input.data;
+    if (workspaceId && !db.select().from(t.workspaces).where(eq(t.workspaces.id, workspaceId)).get()) return reply.code(404).send({ error: "workspace not found" });
+    const row = { id: id(), ...data, createdAt: ts, updatedAt: ts };
     db.insert(t.conversations).values(row).run();
+    if (workspaceId) bindToProject(row.id, workspaceId);
     const conv = toConversation(row);
     hub.broadcast({ type: "conversation.updated", conversation: conv });
     return conv;
+  });
+
+  /** Deletes a chat and everything that only exists because of it. Notes and board cards made from it stay. */
+  app.delete<{ Params: { id: string } }>("/api/conversations/:id", async (req, reply) => {
+    const cid = req.params.id;
+    if (!db.select().from(t.conversations).where(eq(t.conversations.id, cid)).get()) return reply.code(404).send({ error: "not found" });
+    const runs = db.select().from(t.runs).where(eq(t.runs.conversationId, cid)).all();
+    if (runs.some((r) => r.status === "queued" || r.status === "running")) return reply.code(409).send({ error: "в этом чате ещё идёт ответ — сначала останови его" });
+    const messageIds = db.select({ id: t.messages.id }).from(t.messages).where(eq(t.messages.conversationId, cid)).all().map((m) => m.id);
+    const runIds = runs.map((r) => r.id);
+    db.transaction((tx) => {
+      if (runIds.length) {
+        tx.delete(t.engineRuns).where(inArray(t.engineRuns.runId, runIds)).run();
+        tx.delete(t.approvals).where(inArray(t.approvals.runId, runIds)).run();
+        tx.delete(t.toolCalls).where(inArray(t.toolCalls.runId, runIds)).run();
+      }
+      tx.delete(t.engineThreads).where(eq(t.engineThreads.conversationId, cid)).run();
+      tx.delete(t.agentSessions).where(eq(t.agentSessions.conversationId, cid)).run();
+      tx.delete(t.runs).where(eq(t.runs.conversationId, cid)).run();
+      tx.delete(t.messages).where(eq(t.messages.conversationId, cid)).run();
+      const own = [cid, ...messageIds];
+      tx.delete(t.relations).where(or(inArray(t.relations.fromId, own), inArray(t.relations.toId, own))).run();
+      tx.delete(t.conversations).where(eq(t.conversations.id, cid)).run();
+    });
+    for (const m of messageIds) search.remove("message", m);
+    hub.broadcast({ type: "entity.changed", entity: "conversation", id: cid, op: "delete" });
+    return { ok: true };
   });
 
   app.get<{ Params: { id: string } }>("/api/conversations/:id/messages", async (req, reply) => {
@@ -223,37 +306,79 @@ export function buildApp(db: Db, cfg: AppConfig) {
     return ids.map((r) => getMessage(r.id));
   });
 
+  /** Each project has its own folder in the volume shared with the engine, where its chats clone repositories and keep
+   *  files. It is made on the first project chat; a folder the user bound by hand is never replaced. */
+  function projectDir(workspaceId: string): string | null {
+    const root = cfg.workspacesRoot?.replace(/\/$/, "");
+    const w = db.select().from(t.workspaces).where(eq(t.workspaces.id, workspaceId)).get();
+    if (!root || !w) return null;
+    if (w.directoryPath && !(w.directoryPath + "/").startsWith(root + "/")) return null; // a host folder: the engine cannot see it
+    const dir = w.directoryPath ?? pjoin(root, "projects", w.id);
+    try {
+      mkdirSync(dir, { recursive: true });
+      // the server runs as root in Docker, the agent does not: hand the folder over to the volume's owner
+      try { const st = statSync(root); for (const d of w.directoryPath ? [] : [pjoin(root, "projects"), dir]) chownSync(d, st.uid, st.gid); } catch { /* not root: it already belongs to the caller */ }
+    } catch (e) { app.log.warn(`project folder ${dir}: ${(e as Error).message}`); return null; }
+    if (!w.directoryPath) {
+      db.update(t.workspaces).set({ directoryPath: dir, updatedAt: now() }).where(eq(t.workspaces.id, w.id)).run();
+      hub.broadcast({ type: "entity.changed", entity: "workspace", id: w.id, op: "update" });
+    }
+    return dir;
+  }
+
+  /** One user turn: stores both messages and the run, then hands it to the agent. */
+  async function send(conv: typeof t.conversations.$inferSelect, data: SendMessageInput) {
+    const active = db.select().from(t.runs)
+      .where(and(eq(t.runs.conversationId, conv.id), inArray(t.runs.status, ["queued", "running"]))).get();
+    if (active) return { code: 409, error: "a run is already in progress in this conversation" };
+
+    const agent = data.agent ?? (conv.agent as "mock" | "claude-code" | "claudexor");
+    if (agent === "claudexor" && !engine) return { code: 503, error: "Claudexor engine is not configured (ENGINE_URL / ENGINE_GATEWAY_TOKEN)." };
+    // a chat that starts talking about a project's board belongs to that project from then on
+    let project = projectOf(conv.id);
+    const boardProject = data.studio && !project ? db.select().from(t.studioDocs).where(eq(t.studioDocs.id, data.studio.docId)).get()?.workspaceId : null;
+    if (boardProject) { bindToProject(conv.id, boardProject); project = boardProject; }
+    const ctx = data.contextRefs?.length || data.contextMode
+      ? buildContext(db, search, { refs: data.contextRefs ?? [], workspaceId: project, mode: data.contextMode ?? "selected", query: data.content })
+      : null;
+    const userId = id(), asstId = id(), runId = id();
+    // An engine thread keeps the folder it started with (changing it would drop the agent's memory of the chat).
+    const thread = db.select().from(t.engineThreads).where(eq(t.engineThreads.conversationId, conv.id)).get();
+    const dir = conv.workspaceDir ?? (thread ? thread.workspaceRoot : agent === "claudexor" && project ? projectDir(project) : null);
+    const folder = agent === "claudexor" && !conv.workspaceDir && dir ? dir : null;
+    const board = data.studio ? studio.prepareTurn(data.studio, runId) : null;
+    if (data.studio && !board) return { code: 404, error: "доска не найдена" };
+    const open = data.editNoteId && agent !== "mock" ? db.select().from(t.notes).where(eq(t.notes.id, data.editNoteId)).get() : undefined;
+    const prompt = [board, open && noteTurn(open), folder && folderNote(folder, cfg.researchTtlDays ?? 3), agent === "claudexor" && RESEARCH, agent !== "mock" && CHAT_FORMAT, ctx?.text, data.content].filter(Boolean).join("\n\n");
+    const ts = now();
+    db.transaction((tx) => {
+      tx.insert(t.messages).values({ id: userId, conversationId: conv.id, role: "user", content: data.content, status: "complete", runId, agent: null, createdAt: ts }).run();
+      tx.insert(t.messages).values({ id: asstId, conversationId: conv.id, role: "assistant", content: "", status: "streaming", runId, agent, createdAt: ts + 1 }).run();
+      tx.insert(t.runs).values({ id: runId, conversationId: conv.id, agent, status: agent === "claudexor" ? "running" : "queued", prompt, assistantMessageId: asstId, createdAt: ts, lastEventAt: ts }).run();
+      if (agent !== conv.agent) tx.update(t.conversations).set({ agent }).where(eq(t.conversations.id, conv.id)).run();
+    });
+    search.upsert("message", userId, data.content.slice(0, 60), data.content);
+    hub.broadcast({ type: "message.created", message: getMessage(userId) });
+    hub.broadcast({ type: "message.created", message: getMessage(asstId) });
+    emitRun(runId);
+    touchConversation(conv.id);
+    if (agent === "claudexor") void engine!.start({ id: runId, conversationId: conv.id, prompt }, { title: conv.title, workspaceDir: dir }, { ...data.engine, workspacesRoot: cfg.workspacesRoot });
+    return { userMessage: getMessage(userId), assistantMessage: getMessage(asstId), run: toRun(db.select().from(t.runs).where(eq(t.runs.id, runId)).get()!) };
+  }
+  /** A turn the server starts itself (search results for a board). Returns the new run id. */
+  async function followUp(conversationId: string, content: string, turn: StudioTurn) {
+    const conv = db.select().from(t.conversations).where(eq(t.conversations.id, conversationId)).get(); if (!conv) return null;
+    const out = await send(conv, { content, studio: turn, agent: conv.agent as "claudexor" });
+    return "error" in out ? null : out.run!.id;
+  }
+
   app.post<{ Params: { id: string } }>("/api/conversations/:id/messages", async (req, reply) => {
     const conv = db.select().from(t.conversations).where(eq(t.conversations.id, req.params.id)).get();
     if (!conv) return reply.code(404).send({ error: "not found" });
     const input = SendMessageInput.safeParse(req.body);
     if (!input.success) return reply.code(400).send({ error: input.error.message });
-    const active = db.select().from(t.runs)
-      .where(and(eq(t.runs.conversationId, conv.id), inArray(t.runs.status, ["queued", "running"]))).get();
-    if (active) return reply.code(409).send({ error: "a run is already in progress in this conversation" });
-
-    const agent = input.data.agent ?? (conv.agent as "mock" | "claude-code" | "claudexor");
-    if (agent === "claudexor" && !engine) return reply.code(503).send({ error: "Claudexor engine is not configured (ENGINE_URL / ENGINE_GATEWAY_TOKEN)." });
-    const wsRel = db.select().from(t.relations).where(and(eq(t.relations.fromType, "conversation"), eq(t.relations.fromId, conv.id), eq(t.relations.toType, "workspace"))).get();
-    const ctx = input.data.contextRefs?.length || input.data.contextMode
-      ? buildContext(db, search, { refs: input.data.contextRefs ?? [], workspaceId: wsRel?.toId ?? null, mode: input.data.contextMode ?? "selected", query: input.data.content })
-      : null;
-    const prompt = ctx?.text ? `${ctx.text}\n\n${input.data.content}` : input.data.content;
-    const ts = now();
-    const userId = id(), asstId = id(), runId = id();
-    db.transaction((tx) => {
-      tx.insert(t.messages).values({ id: userId, conversationId: conv.id, role: "user", content: input.data.content, status: "complete", runId, agent: null, createdAt: ts }).run();
-      tx.insert(t.messages).values({ id: asstId, conversationId: conv.id, role: "assistant", content: "", status: "streaming", runId, agent, createdAt: ts + 1 }).run();
-      tx.insert(t.runs).values({ id: runId, conversationId: conv.id, agent, status: agent === "claudexor" ? "running" : "queued", prompt, assistantMessageId: asstId, createdAt: ts, lastEventAt: ts }).run();
-      if (agent !== conv.agent) tx.update(t.conversations).set({ agent }).where(eq(t.conversations.id, conv.id)).run();
-    });
-    search.upsert("message", userId, input.data.content.slice(0, 60), input.data.content);
-    hub.broadcast({ type: "message.created", message: getMessage(userId) });
-    hub.broadcast({ type: "message.created", message: getMessage(asstId) });
-    emitRun(runId);
-    touchConversation(conv.id);
-    if (agent === "claudexor") void engine!.start({ id: runId, conversationId: conv.id, prompt }, { title: conv.title, workspaceDir: conv.workspaceDir }, { ...input.data.engine, workspacesRoot: cfg.workspacesRoot });
-    return { userMessage: getMessage(userId), assistantMessage: getMessage(asstId), run: toRun(db.select().from(t.runs).where(eq(t.runs.id, runId)).get()!) };
+    const out = await send(conv, input.data);
+    return "error" in out ? reply.code(out.code!).send({ error: out.error }) : out;
   });
 
   app.post<{ Params: { id: string } }>("/api/runs/:id/cancel", async (req, reply) => {
@@ -427,6 +552,7 @@ export function buildApp(db: Db, cfg: AppConfig) {
       case "text_delta":
         db.update(t.messages).set({ content: sql`${t.messages.content} || ${ev.text}` }).where(eq(t.messages.id, run.assistantMessageId)).run();
         hub.broadcast({ type: "message.delta", conversationId: run.conversationId, messageId: run.assistantMessageId, text: ev.text });
+        if (ev.text.includes("\n") && studio?.hasRun(run.id)) void studio.onRunText(run.id, getMessage(run.assistantMessageId).content, false);
         break;
       case "tool_call_started": {
         const tcId = `${run.id}:${ev.toolCallId}`;
@@ -477,6 +603,8 @@ export function buildApp(db: Db, cfg: AppConfig) {
   });
 
   registerDomain(app, { db, hub, search, files });
+  (app as any).pos.apiToken = cfg.apiToken; // for internal calls (app.inject) that go through the same validation
+  studio = createStudio(app, { db, hub, search, files });
   registerDevtools(app, db, { root: cfg.workspacesRoot, execTimeoutMs: cfg.execTimeoutMs });
   return app;
 }

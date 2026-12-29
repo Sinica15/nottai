@@ -1,6 +1,6 @@
 import type { Note, Task, Workspace } from "@pos/contracts";
 import { ArrowDownToLine, ArrowLeft, ArrowUpToLine, Check, ChevronDown, ChevronRight, Lock, MessageSquare, Plus, RotateCcw, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { api, refresh, useApi } from "../api";
 import { MarkdownView } from "../components/MarkdownView";
 import { useStore } from "../store";
@@ -9,12 +9,15 @@ import { TaskRow } from "./Today";
 import { WorkspaceCover } from "./WorkspaceCover";
 import { WorkspaceFiles } from "./WorkspaceFiles";
 
+// BlockSuite is large: it loads only when a board is opened.
+const WorkspaceBoard = lazy(() => import("./WorkspaceBoard").then((m) => ({ default: m.WorkspaceBoard })));
+
 type Detail = Workspace & { tasks: Task[]; conversations: string[]; notes: Note[] };
 
 /** A project as a page: description and the notes attached to it (readable in place) on the left, its tasks in a side panel on the right. */
 export function WorkspacePage({ id, onBack }: { id: string; onBack: () => void }) {
   const { data: w } = useApi<Detail>(`/api/workspaces/${id}`);
-  const { set, toggleContext, contextRefs, newChat, select } = useStore();
+  const { set, toggleContext, contextRefs, newChat, select, wsView } = useStore();
   const patch = (p: object) => api.patch(`/api/workspaces/${id}`, p).then(refresh);
 
   // Title and description save by themselves while typing and on leaving the page.
@@ -31,21 +34,25 @@ export function WorkspacePage({ id, onBack }: { id: string; onBack: () => void }
   const d = draft ?? { title: w.title, description: w.description };
 
   const chat = async () => {
-    if (w.conversations[0]) await select(w.conversations[0]); else await newChat("claude-code", id);
+    const { conversations, activeId } = useStore.getState(), own = conversations.filter((c) => c.workspaceId === id);
+    const chat = own.find((c) => c.id === activeId) ?? own[0];
+    if (chat) await select(chat.id); else newChat();
     if (!contextRefs.some((r) => r.type === "workspace" && r.id === id)) toggleContext({ type: "workspace", id });
     set({ contextMode: "workspace", chatOpen: true });
   };
 
   return (
-    <div className="wpage">
+    <div className={"wpage" + (wsView === "board" ? " onboard" : "")}>
       <div className="whead">
         <button className="ghost" title="К списку проектов (Esc)" onClick={onBack}><ArrowLeft /> Проекты</button>
         {w.coverId && <CoverImg id={w.coverId} className="wthumb" />}
         <input className="title grow" value={d.title} onChange={(e) => setDraft({ ...d, title: e.target.value })} />
+        <div className="seg"><button className={wsView === "list" ? "" : "ghost"} onClick={() => set({ wsView: "list" })}>Обзор</button><button className={wsView === "board" ? "" : "ghost"} onClick={() => set({ wsView: "board" })}>Доска</button></div>
       </div>
+      {wsView === "board" ? <Suspense fallback={<div className="muted">Загружаю доску…</div>}><WorkspaceBoard w={w} /></Suspense> : <>
       <div className="row wrap wbar">
         <Select value={w.status} options={WS_STATUS} title="Статус" onChange={(v) => patch({ status: v })} />
-        <Select value={w.interest} options={INTEREST} title="Текущая заинтересованность" onChange={(v) => patch({ interest: v })} />
+        <Select value={w.interest} options={INTEREST} title="Приоритет" onChange={(v) => patch({ interest: v })} />
         {w.archived ? <button onClick={() => patch({ archived: false })}><RotateCcw /> Вернуть из архива</button> : <>
           <button className="ghost" onClick={() => patch({ archived: true, status: "done" })}><Check /> Завершён → архив</button>
           <button className="ghost" onClick={() => patch({ archived: true, status: "dropped" })}><X /> Дропнуть → архив</button></>}
@@ -62,6 +69,7 @@ export function WorkspacePage({ id, onBack }: { id: string; onBack: () => void }
         </div>
         <TasksPanel workspaceId={id} tasks={w.tasks} />
       </div>
+      </>}
     </div>
   );
 }
@@ -136,7 +144,7 @@ function WorkspaceFolder({ w, patch }: { w: Detail; patch: (p: object) => Promis
     <details className="wfold"><summary>Папка проекта{w.directoryPath ? <small> · {w.directoryPath}</small> : null}</summary>
       <div className="row"><input className="grow" value={dir} placeholder="(нет — абстрактный проект)  например /workspaces/robot" onChange={(e) => setDir(e.target.value)} />
         <button className="ghost" onClick={() => void patch({ directoryPath: dir.trim() || null })}>Привязать</button></div>
-      <p className="muted">Чтобы создать настоящую папку, попроси агента вызвать <code>materialize_workspace</code> (нужно будет подтвердить). Папка должна существовать на машине раннера.</p>
+      <p className="muted">Папка создаётся сама при первом чате проекта: в неё Claude и Codex клонируют репозитории и складывают файлы. Всё, кроме notes/, удаляется после нескольких дней без изменений (по умолчанию 3).</p>
       {w.directoryPath && <WorkspaceFiles id={w.id} />}
     </details>
   );

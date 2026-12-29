@@ -80,7 +80,8 @@ export function registerDomain(app: FastifyInstance, { db, hub, search, files }:
     return false;
   };
   app.get<{ Querystring: { q?: string } }>("/api/search", async (req) => {
-    const hits = search.search(req.query.q ?? "");
+    const hits = search.search(req.query.q ?? "").map((h) => h.type === "message"
+      ? { ...h, conversationId: db.select().from(t.messages).where(eq(t.messages.id, h.id)).get()?.conversationId } : h);
     return forAgent(req) ? hits.filter((h) => !secretHit(h.type, h.id)) : hits;
   });
 

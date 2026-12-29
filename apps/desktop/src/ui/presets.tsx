@@ -12,11 +12,11 @@ export const WS_STATUS: Opt<string>[] = [
 ];
 export const INTEREST: Opt<number | null>[] = [
   { value: null, label: "не задан", icon: <Minus /> },
-  { value: 1, label: "1 · остыл", icon: <SignalZero />, tone: "slate" },
-  { value: 2, label: "2 · слабо", icon: <SignalLow />, tone: "sky" },
-  { value: 3, label: "3 · норм", icon: <SignalMedium />, tone: "mint" },
-  { value: 4, label: "4 · горю", icon: <SignalHigh />, tone: "amber" },
-  { value: 5, label: "5 · одержим", icon: <Signal />, tone: "rose" },
+  { value: 1, label: "1 · минимальный", icon: <SignalZero />, tone: "slate" },
+  { value: 2, label: "2 · низкий", icon: <SignalLow />, tone: "sky" },
+  { value: 3, label: "3 · средний", icon: <SignalMedium />, tone: "mint" },
+  { value: 4, label: "4 · высокий", icon: <SignalHigh />, tone: "amber" },
+  { value: 5, label: "5 · критичный", icon: <Signal />, tone: "rose" },
 ];
 export const TASK_STATUS: Opt<string>[] = [
   { value: "todo", label: "todo", icon: <Circle />, tone: "slate" },

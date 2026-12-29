@@ -1,3 +1,4 @@
+import { StudioTurn } from "./studio";
 import { z } from "zod";
 
 /** Agents the system knows about. "mock" is an explicit fake used for development/tests. */
@@ -9,6 +10,8 @@ export const ConversationSchema = z.object({
   title: z.string(),
   agent: AgentId,
   workspaceDir: z.string().nullable(),
+  /** The project this chat belongs to (its "part_of" relation), if any. */
+  workspaceId: z.string().nullable(),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
@@ -18,6 +21,7 @@ export const CreateConversationInput = z.object({
   title: z.string().min(1).max(200).default("New chat"),
   agent: AgentId.default("claude-code"),
   workspaceDir: z.string().nullable().default(null),
+  workspaceId: z.string().nullable().default(null),
 });
 export type CreateConversationInput = z.input<typeof CreateConversationInput>;
 
@@ -70,6 +74,10 @@ export const SendMessageInput = z.object({
     model: z.string().min(1).max(120).optional(),
     mode: z.enum(["ask", "agent", "plan"]).optional(),
   }).optional(),
+  /** Set while a Studio board is open: the agent gets a compact view of it and may change it. */
+  studio: StudioTurn.optional(),
+  /** The note open next to the chat: the agent gets its full text and may propose edits to it. */
+  editNoteId: z.string().optional(),
 });
 export type SendMessageInput = z.infer<typeof SendMessageInput>;
 
@@ -123,6 +131,7 @@ export const ServerEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("tool_call.updated"), conversationId: z.string(), toolCall: ToolCallSchema }),
   z.object({ type: z.literal("run.updated"), run: RunSchema }),
   z.object({ type: z.literal("entity.changed"), entity: z.string(), id: z.string(), op: z.enum(["create", "update", "delete"]) }),
+  z.object({ type: z.literal("studio.update"), docId: z.string(), update: z.string(), origin: z.string(), revision: z.number() }),
   z.object({ type: z.literal("approval.requested"), approval: z.object({ id: z.string(), runId: z.string(), toolName: z.string(), input: z.unknown(), status: z.string() }) }),
 ]);
 export type ServerEvent = z.infer<typeof ServerEventSchema>;
@@ -143,3 +152,4 @@ export const RunnerInfoSchema = z.object({
 export type RunnerInfo = z.infer<typeof RunnerInfoSchema>;
 
 export * from "./domain";
+export * from "./studio";

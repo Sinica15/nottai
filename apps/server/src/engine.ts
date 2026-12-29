@@ -60,11 +60,12 @@ export class EngineClient {
 export interface EngineSink { apply(runId: string, ev: AgentEvent): void; touch(runId: string): void; messageText(runId: string): string; isTerminal(runId: string): boolean }
 
 /** Assistant text carried by a harness.event. Shape observed from the real engine (Claude Code + Codex, v6.6.4):
- *  payload {type:"message", text, final?:true}; the final answer is repeated with final:true after the last message. `delta:true` marks a fragment. */
-export function engineText(ev: { type: string; payload: any }): { text: string; fragment: boolean; final: boolean } | null {
+ *  payload {type:"message", text, final?:true}; the final answer is repeated with final:true after the last message.
+ *  A fragment is marked `delta:true` or, in agent threads, `speech:{key, op:"fragment"}` (one key per spoken block). */
+export function engineText(ev: { type: string; payload: any }): { text: string; fragment: boolean; final: boolean; block?: string } | null {
   const p = ev.payload ?? {};
   if (ev.type !== "harness.event" || p.type !== "message" || typeof p.text !== "string" || !p.text) return null;
-  return { text: p.text, fragment: p.delta === true, final: p.final === true };
+  return { text: p.text, fragment: p.delta === true || p.speech?.op === "fragment", final: p.final === true, block: p.speech?.key };
 }
 
 /** Mapping of lifecycle events (text is handled by engineText). Unknown shapes are ignored, never guessed. */
@@ -74,6 +75,13 @@ export function mapEngineEvent(ev: { type: string; payload: any }): AgentEvent[]
     case "run.failed": case "run.blocked":
       return [{ type: "run_failed", message: String(p.error ?? p.reason ?? `engine run ${ev.type.slice(4)}`).slice(0, 2000) }];
     case "run.completed": return [{ type: "run_completed" }];
+    case "harness.event": { // what the agent is doing right now (web search, page reading), shown in the chat
+      const tool = p.tool, id = tool?.use_id;
+      if (typeof id !== "string" || typeof tool.name !== "string") return [];
+      if (p.type === "tool_call") return [{ type: "tool_call_started", toolCallId: id, name: String(tool.target ?? tool.name).slice(0, 200), input: p.payload?.input ?? null }];
+      if (p.type === "tool_result") return [{ type: "tool_call_completed", toolCallId: id, output: String(tool.content_summary ?? "").slice(0, 2000), isError: tool.status !== undefined && tool.status !== "ok" }];
+      return [];
+    }
     case "interaction.requested":
       return [{ type: "text_delta", text: "\n\n⏸ The agent is waiting for approval/input. Interactive approvals from the engine are not wired into Personal OS yet; cancel the run or answer it from the engine CLI.\n" }];
     default: return [];
@@ -106,7 +114,8 @@ export class EngineBridge {
         throw new EngineError(`Workspace directory ${conv.workspaceDir} is not inside the engine's shared workspace volume (${opts.workspacesRoot}); a native host directory needs a native execution target, which this engine does not provide.`);
       const mode = opts.mode ?? (conv.workspaceDir ? "agent" : "ask");
       const threadId = await this.ensureThread(run.conversationId, conv.title, conv.workspaceDir, mode);
-      const body: Record<string, unknown> = { prompt: run.prompt, mode };
+      // what a person asks in a chat gets the engine's live web and a deeper think than its default
+      const body: Record<string, unknown> = { prompt: run.prompt, mode, effort: "high", web: "live" };
       if (opts.harness) { body.harnesses = [opts.harness]; body.primaryHarness = opts.harness; }
       if (opts.model) body.model = opts.model;
       const key = `pos:run:${run.id}`; // deterministic: replaying after an unknown outcome can never create a second turn
@@ -134,7 +143,7 @@ export class EngineBridge {
     if (this.active.has(runId)) return;
     const ac = new AbortController(); this.active.set(runId, ac);
     const hb = setInterval(() => this.sink.touch(runId), 10_000); hb.unref?.();
-    let downSince = 0;
+    let downSince = 0, block: string | undefined;
     try {
       while (!ac.signal.aborted && !this.sink.isTerminal(runId)) {
         const er = this.db.select().from(t.engineRuns).where(eq(t.engineRuns.runId, runId)).get();
@@ -147,7 +156,11 @@ export class EngineBridge {
             const tx = engineText(ev);
             if (tx) { // fragments append verbatim; complete messages are paragraphs; the repeated final answer is not shown twice
               const cur = this.sink.messageText(runId);
-              if (tx.fragment) this.sink.apply(runId, { type: "text_delta", text: tx.text });
+              if (tx.fragment) { // a new spoken block (after a tool call) starts its own paragraph
+                const gap = tx.block !== undefined && block !== undefined && tx.block !== block && cur && !cur.endsWith("\n") ? "\n\n" : "";
+                block = tx.block;
+                this.sink.apply(runId, { type: "text_delta", text: gap + tx.text });
+              }
               else if (!cur.trimEnd().endsWith(tx.text.trim())) this.sink.apply(runId, { type: "text_delta", text: (cur ? "\n\n" : "") + tx.text });
             }
             for (const mapped of mapEngineEvent(ev)) {
@@ -198,7 +211,7 @@ export class EngineBridge {
     try {
       await this.client.stream(accepted.runId, 0, (ev) => {
         const tx = engineText(ev);
-        if (tx) { if (tx.final) final = tx.text; else text += (tx.fragment || !text ? "" : "\n\n") + tx.text; }
+        if (tx) { if (tx.final) final = tx.text; else if (tx.fragment || !text.trimEnd().endsWith(tx.text.trim())) text += (tx.fragment || !text ? "" : "\n\n") + tx.text; }
         for (const m of mapEngineEvent(ev)) { if (m.type === "run_failed") failed = m.message; if (m.type === "run_completed") done = true; }
         if (failed || done) ac.abort();
       }, ac.signal);

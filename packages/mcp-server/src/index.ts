@@ -48,6 +48,17 @@ tool("materialize_workspace", "Create a real directory for a workspace (README/A
   return materialize(api, a.workspaceId, a.targetDir, { noteIds: a.noteIds });
 });
 
+// Studio boards (BlockSuite). Same operation layer as the app's chat; reads are compact text, never raw document data.
+const scope = z.enum(["selection", "neighbors", "group", "board", "project"]).optional();
+const view = (a: { id: string; scope?: string; selection?: string[] }) => api.get(`/api/studio/${a.id}/view?${new URLSearchParams({ ...(a.scope ? { scope: a.scope } : {}), ...(a.selection ? { selection: a.selection.join(",") } : {}) })}`);
+tool("canvas_list_documents", "List Studio boards", {}, () => api.get("/api/studio"));
+tool("canvas_get_active_document", "The board open in the app right now and the ids selected on it", {}, () => api.get("/api/studio/active"));
+tool("canvas_get_document", "Compact description of a board: nodes (n id [kind] \"text\"), edges and groups. Narrow with scope + selection to save context", { id: z.string(), scope, selection: z.array(z.string()).optional() }, view);
+tool("canvas_search", "Search notes, tasks, projects and other entities that can be added to a board as reference cards", { query: z.string() }, (a) => api.get(`/api/studio/search?q=${encodeURIComponent(a.query)}`));
+tool("canvas_create_document", "Create a Studio board", { title: z.string().optional(), workspaceId: z.string().optional() }, (a) => api.post("/api/studio", a));
+tool("canvas_apply_operations", `Change a board in one undoable batch. ops: node{ref?,text,kind?,group?} update{id,text?,kind?,group?} delete{id} (waits for the user's confirmation) edge{from,to,label?} group{ref?,title,nodes[]} ref{ref?,entityType,entityId,group?} task{title,from?} layout{algorithm:layered|tree|grid,ids?} title{title}. kind: idea|statement|interpretation|question|suggestion. No coordinates needed. mode "suggest" only proposes.`,
+  { id: z.string(), ops: z.array(z.record(z.string(), z.unknown())), mode: z.enum(["edit", "suggest"]).optional(), idempotencyKey: z.string().optional() }, ({ id, ...body }) => api.post(`/api/studio/${id}/operations`, body));
+
 // Permission prompt tool for `claude --permission-prompt-tool mcp__personal-os__approval_prompt`
 server.registerTool("approval_prompt", {
   description: "Internal: asks the user to approve a tool call made by the agent",

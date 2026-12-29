@@ -1,18 +1,20 @@
-import { plainTitle, type Note, type Relation } from "@pos/contracts";
+import { plainTitle, type Note } from "@pos/contracts";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { MarkdownEditor } from "../components/MarkdownEditor";
+import { focusEnd, MarkdownEditor } from "../components/MarkdownEditor";
 import { MarkdownView } from "../components/MarkdownView";
 import { api, refresh, useApi } from "../api";
 import { resolveImageSrc } from "../lib/attachments";
-import { useStore } from "../store";
+import { QUOTE_TYPE, useStore } from "../store";
 import { BulkBar, Chip, Confirm, Modal, NOTE_KIND, Select, Tile, TileBoard, TileFoot, useSelection } from "../ui";
-import { Archive, ArrowLeftRight, Check, Code, Eye, LayoutGrid, Lock, Pencil, Plus, X } from "lucide-react";
+import { Archive, Code, Eye, LayoutGrid, Lock, Plus, Sparkles, X } from "lucide-react";
 
 const IMAGE = /!\[[^\]]*\]\(([^)\s]+)[^)]*\)/;
 
 /** Plain-text preview: keeps line breaks, drops the markdown syntax. */
 function preview(n: Note): { title: string; text: string } {
-  const text = n.body.replace(new RegExp(IMAGE, "g"), "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+  const text = n.body.replace(/^```chart\n([\s\S]*?)\n```/gm, (_, json: string) => `📊 ${/"title"\s*:\s*"([^"]*)"/.exec(json)?.[1] ?? "График"}`)
+    .replace(/^\s*\|?[\s:|-]*-{2,}[\s:|-]*\n/gm, "").replace(/^\s*\|(.*)\|\s*$/gm, (_, row: string) => row.split("|").map((c) => c.trim()).join(" · "))
+    .replace(new RegExp(IMAGE, "g"), "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/^#{1,6}\s+/gm, "").replace(/\*\*|__|<\/?u>/g, "").replace(/\n{3,}/g, "\n\n").trim();
   // Imported notes take their title from the first line, so showing both would repeat it.
   const repeats = plainTitle(n.body.split("\n")[0] ?? "").startsWith(n.title) || n.title === "Untitled";
@@ -36,7 +38,7 @@ function Card({ n, onOpen, onTag, selected, selecting, onSelect }: { n: Note; on
   const p = preview(n);
   const image = n.body.match(IMAGE)?.[1];
   return (
-    <Tile selected={selected} selecting={selecting} onOpen={onOpen} onSelect={onSelect}>
+    <div data-note={n.id} style={{ display: "contents" }}><Tile selected={selected} selecting={selecting} onOpen={onOpen} onSelect={onSelect}>
       {image && <Thumb src={image} />}
       {p.title && <b>{p.title}</b>}
       {p.text && <div className="ktext">{p.text}</div>}
@@ -44,7 +46,7 @@ function Card({ n, onOpen, onTag, selected, selecting, onSelect }: { n: Note; on
         {n.tags.slice(0, 4).map((x) => <Chip key={x} selecting={selecting} onClick={() => onTag(x)}>#{x}</Chip>)}
         {n.tags.length > 4 && <Chip>+{n.tags.length - 4}</Chip>}
       </TileFoot>
-    </Tile>
+    </Tile></div>
   );
 }
 
@@ -104,8 +106,29 @@ export function Notes() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const create = async (k: "note" | "idea" | "reference") => { const n = await api.post<Note>("/api/notes", { kind: k, title: "Untitled" }); setSel(n.id); refresh(); };
+  // a passage dragged out of a chat: onto a card it is appended to that note, anywhere else it becomes a new one
+  const [dropped, setDropped] = useState("");
+  const mark = (el: Element | null) => { document.querySelectorAll(".kcard.droptarget").forEach((x) => x.classList.remove("droptarget")); el?.classList.add("droptarget"); };
+  const cardAt = (e: React.DragEvent) => (e.target as HTMLElement).closest("[data-note]") as HTMLElement | null;
+  const isQuote = (e: React.DragEvent) => !archive && e.dataTransfer.types.includes(QUOTE_TYPE) && !(e.target as HTMLElement).closest(".modal");
+  const onDragOver = (e: React.DragEvent) => { if (!isQuote(e)) return; e.preventDefault(); mark(cardAt(e)?.firstElementChild ?? null); };
+  const onDrop = async (e: React.DragEvent) => {
+    mark(null);
+    const text = e.dataTransfer.getData("text/plain").trim();
+    if (!isQuote(e) || !text) return;
+    e.preventDefault();
+    const into = notes.find((n) => n.id === cardAt(e)?.dataset.note);
+    try {
+      if (into) await api.patch(`/api/notes/${into.id}`, { body: [into.body.trimEnd(), text].filter(Boolean).join("\n\n") });
+      else {
+        const first = text.split("\n").find((l) => l.trim()) ?? text;
+        await api.post("/api/notes", { kind: "note", title: (/^```chart/.test(first) ? /"title"\s*:\s*"([^"]*)"/.exec(text)?.[1] ?? "График" : first.replace(/^[#>*|\-\s]+/, "").replace(/[\s|]*\|[\s|]*/g, " · ").replace(/[ ·]+$/, "")).slice(0, 80) || "Из чата", body: text, source: "chat-quote" });
+      }
+      setDropped(into ? `Добавлено в «${into.title}».` : "Создана новая заметка."); refresh();
+    } catch (er) { setError((er as Error).message); }
+  };
   return (
-    <div className="keep">
+    <div className="keep" onDragOver={onDragOver} onDrop={(e) => void onDrop(e)} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) mark(null); }}>
       <div className="khead">
         {picked.length > 0 ? (
           <BulkBar count={picked.length} total={order.length} onClear={clear} onAll={sel_.all}>
@@ -125,6 +148,7 @@ export function Notes() {
           <Select value={kind} onChange={setKind} options={[{ value: "", label: "All", icon: <LayoutGrid /> }, ...NOTE_KIND.map((o) => ({ ...o, label: o.label + "s" })), { value: "archived", label: "Архив", icon: <Archive />, tone: "slate" as const }]} />
           <button onClick={() => create("note")}><Plus /> Note</button><button className="ghost" onClick={() => create("idea")}><Plus /> Idea</button>
         </div>}
+        {dropped && <div className="row muted">{dropped} <button className="mini" onClick={() => setDropped("")}><X /></button></div>}
         {error && <p className="error" onClick={() => setError("")}>{error}</p>}
         {undo.length > 0 && <div className="row muted">В архиве: {undo.length}. <button className="mini" onClick={() => { void restore(undo); setUndo([]); }}>Отменить</button><button className="mini" onClick={() => setUndo([])}><X /></button></div>}
         <div className="tags">
@@ -153,8 +177,6 @@ export function Notes() {
 
 function NoteEditor({ id, onClose }: { id: string; onClose: () => void }) {
   const { data: note } = useApi<Note>(`/api/notes/${id}`);
-  const { data: rels = [] } = useApi<Relation[]>(`/api/relations?type=note&id=${id}`);
-  const { data: revs = [] } = useApi<{ id: string; body: string; createdAt: number }[]>(`/api/notes/${id}/revisions`);
   const loadedOnce = useRef(false);
   const [title, setTitle] = useState(""), [body, setBody] = useState(""), [tags, setTags] = useState(""), [mode, setMode] = useState<"live" | "raw" | "read">("live"); const [ask, setAsk] = useState(false);
   const ctx = useStore((s) => s.contextRefs); const toggle = useStore((s) => s.toggleContext);
@@ -167,26 +189,56 @@ function NoteEditor({ id, onClose }: { id: string; onClose: () => void }) {
   // Closing the window must not drop what was typed within the autosave delay.
   const pending = useRef<{ title: string; body: string } | null>(null);
   pending.current = note && loadedOnce.current && (title || body) && (title !== note.title || body.replace(/\r\n?/g, "\n") !== note.body.replace(/\r\n?/g, "\n")) && title ? { title, body } : null;
-  useEffect(() => () => { if (pending.current) void api.patch(`/api/notes/${id}`, pending.current).then(refresh); }, [id]);
+  // a note that was opened blank and is closed blank was never written: it is not kept (erasing an old note does not delete it)
+  const openedBlank = useRef<boolean | null>(null), discard = useRef(false), alive = useRef(false);
+  if (note && openedBlank.current === null) openedBlank.current = note.title === "Untitled" && !note.body.trim() && !note.tags.length;
+  discard.current = openedBlank.current === true && loadedOnce.current && title === "Untitled" && !body.trim() && !tags.trim();
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      // a moment later, so that React re-running the effect in development does not count as closing
+      queueMicrotask(async () => {
+        if (alive.current) return;
+        if (discard.current) { await api.del(`/api/notes/${id}`); await api.del(`/api/notes/${id}?permanent=1`); }
+        else if (pending.current) await api.patch(`/api/notes/${id}`, pending.current);
+        else return;
+        refresh();
+      });
+    };
+  }, [id]);
+  // text picked in the chat can be added straight to this note
+  const latest = useRef(body); latest.current = body;
+  useEffect(() => {
+    if (!note) return;
+    // the editor only takes outside changes while it is not focused
+    const change = (next: (b: string) => string) => { (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(".cm-content")?.blur(); setBody(next); };
+    useStore.getState().set({ openNote: { id, title: note.title, sensitive: !!note.sensitive, body: () => latest.current,
+      add: (text) => change((b) => [b.trimEnd(), text].filter(Boolean).join("\n\n")), set: (b) => change(() => b) } });
+    return () => useStore.getState().set({ openNote: null });
+  }, [id, note?.title, note?.sensitive]);
   if (!note) return null;
   const inCtx = ctx.some((r) => r.type === "note" && r.id === id);
   return (
-    <div className="editor">
-      <div className="ehead">
-        <input className="title" value={title} onChange={(e) => setTitle(e.target.value)} />
-        <button className="ghost" title="Закрыть (Esc)" onClick={onClose}><X /></button>
+    <div className="editor doc">
+      <div className="dbar">
+        {!!note.sensitive && <span className="muted">скрыта от AI</span>}
+        <button className={inCtx ? "on" : ""} title={inCtx ? "Убрать из контекста AI" : "Добавить в контекст AI"} onClick={() => toggle({ type: "note", id })}><Sparkles /></button>
+        <button className={note.sensitive ? "on" : ""} title={note.sensitive ? "Чувствительная: AI её не видит" : "Сделать чувствительной (не отправлять в AI)"} onClick={() => api.patch(`/api/notes/${id}`, { sensitive: !note.sensitive }).then(refresh)}><Lock /></button>
+        <button className={mode === "raw" ? "on" : ""} title="Показать markdown" onClick={() => setMode(mode === "raw" ? "live" : "raw")}><Code /></button>
+        <button className={mode === "read" ? "on" : ""} title="Режим чтения" onClick={() => setMode(mode === "read" ? "live" : "read")}><Eye /></button>
+        <button title="В архив" onClick={() => setAsk(true)}><Archive /></button>
+        <button title="Закрыть (Esc)" onClick={onClose}><X /></button>
       </div>
-      <div className="row">
-        <input className="grow" value={tags} placeholder="tags, comma separated" onChange={(e) => setTags(e.target.value)} onBlur={() => api.patch(`/api/notes/${id}`, { tags: tags.split(",").map((s) => s.trim()).filter(Boolean) }).then(refresh)} />
-        <label className="chk"><input type="checkbox" checked={!!note.sensitive} onChange={(e) => api.patch(`/api/notes/${id}`, { sensitive: e.target.checked }).then(refresh)} /> sensitive (never sent to AI)</label>
-        <button className={inCtx ? "" : "ghost"} onClick={() => toggle({ type: "note", id })}>{inCtx ? <><Check /> in AI context</> : <><Plus /> AI context</>}</button>
-        <Select value={mode} onChange={setMode} options={[{ value: "live" as const, label: "Live", icon: <Pencil /> }, { value: "raw" as const, label: "Markdown", icon: <Code /> }, { value: "read" as const, label: "Read", icon: <Eye /> }]} />
-        <button className="ghost" onClick={() => setAsk(true)}><Archive /> В архив</button>
-      </div>
+      <div className="dpage" onMouseDown={(e) => {
+        // only the page itself and the editor's wrappers: not the title, the tags or a menu
+        if (e.button === 0 && !(e.target as HTMLElement).closest("input, button, a, .cm-content") && focusEnd(e.currentTarget, e.clientY)) e.preventDefault();
+      }}>
+        <input className="dtitle" value={title === "Untitled" ? "" : title} placeholder="Без названия" onChange={(e) => setTitle(e.target.value || "Untitled")} />
+        <input className="dtags" value={tags} placeholder="Добавить теги через запятую" onChange={(e) => setTags(e.target.value)} onBlur={() => api.patch(`/api/notes/${id}`, { tags: tags.split(",").map((s) => s.trim()).filter(Boolean) }).then(refresh)} />
       {mode === "read" ? <div className="md"><MarkdownView>{body}</MarkdownView></div> : mode === "raw" ? <textarea className="body" value={body} onChange={(e) => setBody(e.target.value)} /> : <MarkdownEditor value={body} onChange={setBody} />}
       {ask && <Confirm title="Отправить заметку в архив?" text="Её можно вернуть из раздела «Архив» в Knowledge." danger="В архив" onCancel={() => setAsk(false)} onYes={async () => { setAsk(false); await api.del(`/api/notes/${id}`); refresh(); onClose(); }} />}
-      <div className="meta">{rels.length} relations · {revs.length} revisions · {note.source}</div>
-      {rels.map((r) => <div key={r.id} className="meta"><ArrowLeftRight className="inl" /> {r.kind}: {r.fromType === "note" && r.fromId === id ? `${r.toType} ${r.toId.slice(0, 8)}` : `${r.fromType} ${r.fromId.slice(0, 8)}`}</div>)}
+      </div>
     </div>
   );
 }

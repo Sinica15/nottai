@@ -284,3 +284,18 @@ export const engineRuns = sqliteTable("engine_runs", {
   model: text("model"),
   lastSeq: integer("last_seq").notNull().default(0),
 });
+
+/** Studio boards. `state` is the whole Yjs document (BlockSuite format), the single source of truth; editors are replicas. */
+export const studioDocs = sqliteTable("studio_docs", {
+  id: text("id").primaryKey(), title: text("title").notNull(), workspaceId: text("workspace_id"),
+  state: text("state").notNull(), revision: integer("revision").notNull().default(0),
+  createdAt: integer("created_at").notNull(), updatedAt: integer("updated_at").notNull(),
+});
+/** One AI (or MCP) change set: what was asked, what was applied, and how to undo it. */
+export const studioBatches = sqliteTable("studio_batches", {
+  id: text("id").primaryKey(), docId: text("doc_id").notNull(), actor: text("actor").notNull(), runId: text("run_id"),
+  mode: text("mode").notNull(), status: text("status").notNull(), ops: text("ops").notNull().default("[]"),
+  changes: text("changes").notNull().default("[]"), inverse: text("inverse").notNull().default("[]"), errors: text("errors").notNull().default("[]"),
+  refs: text("refs").notNull().default("{}"), cursor: integer("cursor").notNull().default(0),
+  createdAt: integer("created_at").notNull(), updatedAt: integer("updated_at").notNull(),
+});

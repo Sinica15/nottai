@@ -12,6 +12,7 @@ services:
       RUNNER_TOKEN: ${RUNNER_TOKEN:?set RUNNER_TOKEN in .env}
       MCP_TOKEN: ${MCP_TOKEN:-}
       MCP_WRITE: ${MCP_WRITE:-0}
+      RESEARCH_TTL_DAYS: ${RESEARCH_TTL_DAYS:-3}
       ENGINE_URL: ${ENGINE_URL:-http://agent-engine:7800}
       ENGINE_GATEWAY_TOKEN: ${ENGINE_GATEWAY_TOKEN:-}
     volumes:

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import Markdown from "react-markdown";
+import { RichMarkdown } from "./RichMarkdown";
 import { isAttachmentLink, openLink, resolveImageSrc } from "../lib/attachments";
 
 function Img({ src, alt }: { src?: string; alt?: string }) {
@@ -11,9 +11,9 @@ function Img({ src, alt }: { src?: string; alt?: string }) {
 
 export function MarkdownView({ children }: { children: string }) {
   return (
-    <Markdown urlTransform={(u) => u} components={{
+    <RichMarkdown urlTransform={(u) => u} components={{
       img: ({ src, alt }) => <Img src={typeof src === "string" ? src : undefined} alt={alt} />,
       a: ({ href, children: c }) => <a href={href} onClick={(e) => { if (href && isAttachmentLink(href)) { e.preventDefault(); void openLink(href); } }} target="_blank" rel="noreferrer">{c}</a>,
-    }}>{children}</Markdown>
+    }}>{children}</RichMarkdown>
   );
 }

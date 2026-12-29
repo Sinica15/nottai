@@ -34,7 +34,7 @@ export function Workspaces() {
   const { picked, clear } = sel;
   useEffect(() => { clear(); }, [showArchive, status, q]);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { clear(); set({ activeWorkspaceId: null }); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && useStore.getState().studioDocId === null) { clear(); set({ activeWorkspaceId: null }); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
@@ -51,7 +51,7 @@ export function Workspaces() {
       <div className="khead">
         {picked.length > 0 ? (
           <BulkBar count={picked.length} total={order.length} onClear={clear} onAll={sel.all}>
-            <Select action value={null as number | null} options={INTEREST} placeholder="Интерес…" onChange={(v) => void bulk({ interest: v })} />
+            <Select action value={null as number | null} options={INTEREST} placeholder="Приоритет…" onChange={(v) => void bulk({ interest: v })} />
             {showArchive ? <button className="ghost" onClick={() => void bulk({ archived: false })}>Вернуть из архива</button> : <>
               <button className="ghost" onClick={() => void bulk({ archived: true, status: "done" })}><Check /> Завершены → архив</button>
               <button className="ghost" onClick={() => void bulk({ archived: true, status: "dropped" })}><X /> Дропнуть → архив</button></>}

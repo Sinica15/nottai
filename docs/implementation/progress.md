@@ -241,3 +241,98 @@ Static tokens; open CORS; no pagination; titles are never auto-generated; Docker
 - Rust `video.rs` + commands `video_download` / `video_take`: runs yt-dlp with `--no-playlist`, `--max-filesize 300M`, the link after `--`, only http(s) links accepted, 5-min timeout, public links only (no cookies, no logins, no browser data). Uses the installed ffmpeg to merge streams if present. The file goes to a temp folder and is deleted once the UI takes it.
 - Inbox: links to Instagram Reels/posts, TikTok, YouTube Shorts/youtu.be, X, Facebook reels get "Скачать видео" (single and bulk "Скачать видео (N)" for the selected). The video is filed into the Inbox as a file with the title + link (tag `видео`, dedup by link), so the existing transcription job picks it up; the original link is marked processed. Sidebar shows the running download.
 - Verified: `cargo test` 22 passed (video tests use a stand-in shell script: link validation, argument order, output parsing, failure/timeout, path refusal), `pnpm typecheck` 10/10, `pnpm test` pass, link regex checked on sample URLs. **Not verified:** the real yt-dlp binary (not installed yet), the full flow in the Tauri window. Instagram often requires login for some reels; those will report an error from yt-dlp.
+
+## Studio: BlockSuite boards with AI editing (2026-12-28, see decision 0008)
+- New section "Studio": several boards, Доска/Страница, project link, "Создать с AI" (text and picked notes), scope and Обсуждать/Предлагать/Менять selectors in the chat, "На доску" for a selected piece of an answer, proposals with Принять/Отклонить, "Отменить AI", "Показать всё", "Открыть источник"; images on boards are stored as attachments; MCP `canvas_*` tools.
+- Run against the real server with a real Claude turn through Claudexor, in the built-in browser: board built from a free-form thought (31 operations); a card dragged by hand stayed put while one selected branch was expanded (16 operations); a related note added as a live reference card; three ideas turned into real tasks; undo removed the last board batch (tasks stayed); after a server restart the boards and conversations read back identical and the reloaded board rendered. "Принять" tried with a proposal created through the API. MCP tools exercised with an MCP client script (list, active, create, suggest, apply, get). A bundled build (development mode) rendered the same board.
+- Found and fixed on the way: a new board could lose focus to another one and receive the ops there; search required every word and missed the note; the agent once opened an interactive question instead of using the `task` operation; no fit after load; a board opened while the server was starting stayed blank.
+- Sizes: protocol prompt 1957 characters; a board of 30 cards and 29 links describes in 2773.
+- `pnpm typecheck` and `pnpm test` pass (server 58 tests).
+- **Not verified:** the Tauri window itself; a real agent in "Предлагать" or "Обсуждать" mode; the "На доску" and "Открыть источник" buttons; Codex on a board; images on a board; mobile (not built).
+
+## The board became a view of a workspace (2026-12-28)
+- The separate "Studio" section is gone; `WorkspacePage` switches between «Обзор» and «Доска». An empty project offers «Собрать из проекта с AI» (description, tasks, notes) or an empty board; «Дополнить с AI» adds to an existing one. This replaces the Studio entries above (board list, project picker, "Создать с AI").
+- Fixed: a `tree`/`grid` layout ignored groups and left frames overlapping (grouped boards are now always laid out in layers, and frames follow their cards).
+- Checked in the built-in browser against the real server with a temporary project and a real Claude turn: empty state, board built with both tasks as live cards, frames correct without a reload, back to «Обзор». Temporary data deleted. `pnpm typecheck`, `pnpm test` pass (server 59).
+- **Not verified:** «Дополнить с AI», the Tauri window.
+
+### Web research on a board (2026-12-29)
+
+The board prompt no longer forbids web search: on the user's request the agent searches and reads pages, and adds findings as cards with the source address (`url` on `node`/`update`, "Открыть источник" on the selected card). Searches show up in the chat as tool calls.
+
+Ran: typecheck, tests. Real engine: web search answered with Claude and with Codex in a plain ask thread. Real Claude on a temporary board (edit mode): two searches, two groups of sourced cards, tool calls stored and shown in the chat, the source button opened the card's address; test data removed.
+Not verified: a board run with Codex, Suggest/Discuss modes with search, opening a link in the Tauri window.
+
+### A folder per project (2026-12-29)
+
+A project's Claudexor chat now runs as an agent thread in `/workspaces/projects/<workspaceId>` (the volume shared by server and engine). The folder is made on the first such chat and bound as the workspace's directory, so the existing file panel shows it. Threads that already existed keep running without a folder. Fragmented text from agent threads (`speech.op: "fragment"`) is now joined.
+
+Ran: typecheck, tests. Real engine: Claude and Codex each shallow-cloned a public repository in a delegated folder. Real Claude from a board turn: cloned, added a card, files listed through `/api/workspaces/:id/fs/tree`, a follow-up turn read the same clone; test data and folders removed.
+Not verified: the file panel in the UI for such a folder, a Codex board turn, Suggest/Discuss modes with a folder.
+Known limit: the engine container has no working sandbox (bubblewrap cannot create namespaces), so "stay inside the folder, run nothing downloaded" is an instruction to the agent, not an enforced boundary; the subscription logins live in the same container.
+
+### Cleanup of project folders (2026-12-29)
+
+Everything in `/workspaces/projects/<id>` except `notes/` is deleted after `RESEARCH_TTL_DAYS` (default 3) without changes: on server start and hourly, skipping folders with a running agent and never following symlinks. Folders elsewhere are not touched. The isolation problem of these folders is recorded as open in `docs/decisions/0009-research-folder-isolation.md`.
+
+Ran: typecheck, tests. Real server: after a restart an aged clone in a temporary folder was removed, a fresh clone and `notes/` stayed.
+Not verified: the hourly pass over a long run.
+
+### Chats belong to projects (2026-12-29)
+
+`Conversation.workspaceId` (from the existing `part_of` relation). A chat created or opened inside a project is attached to it (also one that sends a board turn); chats made elsewhere stay without a project. Inside a project the chat panel lists only its chats and switches to the latest one.
+
+Ran: typecheck, lint, tests. Browser: entering a project selected its chat or showed the empty state; "+" created a bound chat; an unbound chat opened from a board card's source became the project's; test data removed.
+Not verified: mobile.
+Fixed afterwards: a chat message found with ⌘K now opens its chat at that message (message hits carry `conversationId`). Ran: typecheck, tests, the click in the browser.
+
+### Calmer chat and a sticker board (2026-12-29)
+
+Chat: one column, user bubbles, plain answers, tool steps and board operations folded, one rounded composer. Board: flat sticky notes, no groups or links from the agent, own compact toolbar instead of BlockSuite's, dark theme ("auto" now resolves to light/dark), selected answer text can be dragged onto the board.
+
+Ran: typecheck, lint, tests. Browser with real Claude on a temporary project: five loose stickers in a grid, dark and light theme, drop of a selected passage (synthetic drag events), new sticker button, pencil; test data removed.
+Not verified: dragging with a real mouse, the Tauri window, the other toolbar tools, page view after the change. Boards made earlier keep their frames and connectors.
+
+### Chat switcher (2026-12-29)
+
+Own dropdown with search (titles, project names, message text), newest first. Inside a project its chats are on top, then chats without a project; other projects' chats are not listed, outside a project no project chats are listed, both are found by search. A chat still called "New chat" is shown by its first message.
+
+Ran: typecheck, lint, tests. Browser: list outside and inside a project, search, Escape.
+Not verified: arrow keys and Enter, the Tauri window.
+
+### Empty chats are not kept (2026-12-29)
+
+"+" opens a blank chat; the conversation is created with its first message (inside a project it belongs to it). `GET /api/conversations` leaves out conversations without messages (older empty ones are kept in the database, only not listed).
+
+Ran: typecheck, lint, tests. Browser with the mock agent: "+" twice added nothing, the first message made one chat titled by it; test chat removed.
+Not verified: mobile (its "New chat" button still creates an empty conversation).
+
+### Deleting chats, tables and charts, note page (2026-12-29)
+
+- A chat can be deleted from the switcher (with a confirmation); refused while an answer is running.
+- Answers and notes draw markdown tables and ```chart blocks (bar, line); the agent is told it may use them. Own small renderer, no new dependency.
+- A note opens as a page without a toolbar: "/" menu, formatting bubble on selection; the chat stays usable beside it and sees the open note (unless sensitive).
+- Selecting part of an answer shows one button above it: "На доску" on a board, "В заметку" with a note open. Blocks can be dragged by their handle into a note; a drop on the Knowledge list makes a new note.
+
+Ran: typecheck, lint, tests. Browser with real Claude: table and bar chart rendered, added to a note, slash menu, drop on the list, chat deletion; "На доску" button shown (not pressed). Test data removed.
+Not verified: dragging with a real mouse, line charts, light theme of the new parts, the task drawer's editor, the Tauri window. The AI cannot rewrite a note itself yet.
+Follow-up the same day: tags sit under the title, the "derived_from" line is gone from the note page, extra scroll room below the text (lint, typecheck, checked in the browser on a long note).
+
+### The agent proposes edits to the open note (2026-12-29)
+
+With a note open, its text goes to the agent (not if marked sensitive or secret-looking). A change comes back as a ```note block shown in chat as a card: old and new text, accept or reject, undo after accepting. Nothing is applied by itself; a fragment that no longer matches is refused.
+
+Ran: typecheck, lint, tests. Browser with real Claude on a temporary note: "remove one item, add another" proposed, accepted, undone; test data removed.
+Not verified: whole-note rewrite, reject, a note longer than 30000 characters, the Tauri window.
+
+### Blank notes are not kept (2026-12-29)
+
+A note opened blank and closed blank is deleted; erasing the text of an older note does not delete it. Ran: lint, typecheck, browser (close button, Escape, a titled note stays).
+A click on the empty area under a note puts the cursor at the end of its text (lint, typecheck, checked in the browser with a real click).
+
+### Deeper web research in chat (2026-12-29)
+
+Chat turns now ask the engine for `effort: high` and `web: live`, and the prompt says how to research (several searches, open the pages, assemble connections leg by leg).
+
+Ran: typecheck, lint, tests. One real question (flights Yerevan → Warsaw Modlin): before 2 searches and no page read; after 19 searches and page reads in 101 s, with a connection via Budapest suggested but no confirmed flight times. Test chat removed.
+Not verified: Codex with these settings; how much subscription quota it adds.

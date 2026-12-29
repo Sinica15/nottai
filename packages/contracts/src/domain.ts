@@ -114,7 +114,8 @@ export const RelationSchema = RelationCreate.extend({ id: z.string(), createdAt:
 export type Relation = z.infer<typeof RelationSchema>;
 export const TagsInput = z.object({ entityType: EntityType, entityId: z.string(), tags: z.array(z.string().min(1).max(60)) });
 
-export const SearchHit = z.object({ type: EntityType, id: z.string(), title: z.string(), snippet: z.string() });
+/** `conversationId` comes with message hits: a message is opened inside its chat. */
+export const SearchHit = z.object({ type: EntityType, id: z.string(), title: z.string(), snippet: z.string(), conversationId: z.string().optional() });
 export type SearchHit = z.infer<typeof SearchHit>;
 
 /** ---- Canvas ---- */
@@ -170,3 +171,21 @@ export const plainTitle = (s: string): string =>
     .replace(/!?\[([^\]]*)\]\([^)]*$/, "$1")
     .replace(/^\[(?=[^\]]*$)/, "")
     .trim();
+
+/** A chart written into an answer or a note as a ```chart fenced JSON block. */
+export const ChartSpec = z.object({
+  type: z.enum(["bar", "line"]),
+  title: z.string().max(120).optional(),
+  unit: z.string().max(20).optional(),
+  labels: z.array(z.string().max(80)).min(1).max(60),
+  series: z.array(z.object({ name: z.string().max(60), data: z.array(z.number().nullable()) })).min(1).max(8),
+}).refine((c) => c.series.every((s) => s.data.length === c.labels.length), { message: "data must match labels" });
+export type ChartSpec = z.infer<typeof ChartSpec>;
+
+/** One proposed change of a note, a JSON line of a ```note block. Nothing is applied until the user accepts it. */
+export const NoteEditOp = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("replace"), find: z.string().min(1), text: z.string() }),
+  z.object({ op: z.literal("append"), text: z.string().min(1) }),
+  z.object({ op: z.literal("rewrite"), text: z.string().min(1) }),
+]);
+export type NoteEditOp = z.infer<typeof NoteEditOp>;

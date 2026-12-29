@@ -3,7 +3,7 @@
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "./app";
 import { openDb } from "./db";
 import { engineText, mapEngineEvent } from "./engine";
@@ -59,6 +59,51 @@ describe("claudexor engine bridge", () => {
     expect((await j("POST", `/api/conversations/${conv.id}/messages`, { content: "hi" })).status).toBe(503);
   });
 
+  it("tells which chat a found message belongs to", async () => {
+    mk(null);
+    const conv = (await j("POST", "/api/conversations", { agent: "mock" })).body;
+    const sent = (await j("POST", `/api/conversations/${conv.id}/messages`, { content: "искомоеслово" })).body;
+    expect((await j("GET", `/api/search?q=${encodeURIComponent("искомоеслово")}`)).body).toContainEqual(expect.objectContaining({ type: "message", id: sent.userMessage.id, conversationId: conv.id }));
+  });
+
+  it("calls an unnamed chat by its first message", async () => {
+    mk(null);
+    const conv = (await j("POST", "/api/conversations", { agent: "mock" })).body;
+    expect(conv.title).toBe("New chat");
+    expect((await j("GET", "/api/conversations")).body).toEqual([]); // nothing said yet
+    await j("POST", `/api/conversations/${conv.id}/messages`, { content: "какие часы\nможно перепрошить" });
+    expect((await j("GET", "/api/conversations")).body[0].title).toBe("какие часы можно перепрошить");
+  });
+
+  it("deletes a chat with its messages and search entries", async () => {
+    mk(null);
+    const conv = (await j("POST", "/api/conversations", { agent: "mock" })).body;
+    await j("POST", `/api/conversations/${conv.id}/messages`, { content: "уникальнослово" });
+    expect((await j("DELETE", `/api/conversations/${conv.id}`)).status).toBe(409); // still answering
+    const run = (await j("GET", `/api/conversations/${conv.id}/messages`)).body[0].runId;
+    await j("POST", `/api/runs/${run}/cancel`);
+    expect((await j("DELETE", `/api/conversations/${conv.id}`)).status).toBe(200);
+    expect((await j("GET", "/api/conversations")).body).toEqual([]);
+    expect((await j("GET", `/api/conversations/${conv.id}/messages`)).status).toBe(404);
+    expect((await j("GET", `/api/search?q=${encodeURIComponent("уникальнослово")}`)).body).toEqual([]);
+  });
+
+  it("hands the open note to the agent for editing, but not a private one", async () => {
+    const fake = fakeDaemon({ events: [{ seq: 1, type: "run.completed", payload: {} }] });
+    mk(fake);
+    const prompts = () => fake.calls.filter((c) => /\/turns$/.test(c.path)).map((c) => c.body.prompt as string);
+    for (const sensitive of [false, true]) {
+      const note = (await j("POST", "/api/notes", { title: "план", body: "купить часы", sensitive })).body;
+      const conv = (await j("POST", "/api/conversations", { agent: "claudexor" })).body;
+      await j("POST", `/api/conversations/${conv.id}/messages`, { content: "допиши", editNoteId: note.id });
+      await vi.waitFor(() => expect(prompts().length).toBe(sensitive ? 2 : 1));
+    }
+    expect(prompts()[0]).toContain("купить часы");
+    expect(prompts()[0]).toContain("```note");
+    expect(prompts()[1]).toContain("private");
+    expect(prompts()[1]).not.toContain("купить часы");
+  });
+
   it("streams a turn into the conversation with a subscription-only thread and a deterministic idempotency key", async () => {
     const fake = fakeDaemon({ events: [{ seq: 1, type: "run.created" }, delta(2, "Hel"), delta(3, "lo"), { seq: 4, type: "run.completed" }] });
     mk(fake);
@@ -71,7 +116,7 @@ describe("claudexor engine bridge", () => {
     expect(thread.body).toMatchObject({ authPreference: "subscription", scope: { kind: "none" }, mode: "ask" });
     const turn = fake.calls.find((c) => c.path.endsWith("/turns"))!;
     expect(turn.headers["idempotency-key"]).toBe(`pos:run:${sent.run.id}`);
-    expect(turn.body).toMatchObject({ prompt: "hi", primaryHarness: "claude", harnesses: ["claude"], model: "sonnet" });
+    expect(turn.body).toMatchObject({ prompt: expect.stringMatching(/```chart[\s\S]*\nhi$/), primaryHarness: "claude", harnesses: ["claude"], model: "sonnet", effort: "high", web: "live" });
     expect(turn.headers["authorization"]).toBe("Bearer t");
   });
 
@@ -91,6 +136,15 @@ describe("claudexor engine bridge", () => {
     await j("POST", `/api/conversations/${conv.id}/messages`, { content: "x" });
     await waitFor(async () => (await j("GET", `/api/conversations/${conv.id}/messages`)).body.at(-1).status === "complete");
     expect((await j("GET", `/api/conversations/${conv.id}/messages`)).body.at(-1).content).toBe("Looking.\n\npong");
+  });
+
+  it("joins the fragments of an agent thread and does not repeat the whole message after them", async () => {
+    const part = (seq: number, text: string, key: string): Ev => ({ seq, type: "harness.event", payload: { type: "message", text, speech: { key, op: "fragment" } } });
+    mk(fakeDaemon({ events: [part(1, "Clo", "a"), part(2, "ning.", "a"), msg(3, "Cloning."), part(4, "Do", "b"), part(5, "ne.", "b"), msg(6, "Done."), msg(7, "Done.", true), { seq: 8, type: "run.completed" }] }));
+    const conv = (await j("POST", "/api/conversations", { agent: "claudexor" })).body;
+    await j("POST", `/api/conversations/${conv.id}/messages`, { content: "x" });
+    await waitFor(async () => (await j("GET", `/api/conversations/${conv.id}/messages`)).body.at(-1).status === "complete");
+    expect((await j("GET", `/api/conversations/${conv.id}/messages`)).body.at(-1).content).toBe("Cloning.\n\nDone.");
   });
 
   it("falls back to the engine's final summary when no typed text was streamed", async () => {
@@ -116,6 +170,22 @@ describe("claudexor engine bridge", () => {
     await j("POST", `/api/conversations/${conv.id}/messages`, { content: "x" });
     await waitFor(async () => (await j("GET", `/api/conversations/${conv.id}/messages`)).body.at(-1).status === "failed");
     expect((await j("GET", `/api/conversations/${conv.id}/messages`)).body.at(-1).content).toContain("native execution target");
+  });
+
+  it("gives a project's chat its own folder in the shared volume", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ws-")), fake = fakeDaemon({ events: [{ seq: 1, type: "run.completed" }] });
+    app = buildApp(openDb(":memory:").db, { apiToken: "api", runnerToken: "run", dataDir: mkdtempSync(join(tmpdir(), "pos-")), workspacesRoot: root, engine: { url: "http://engine", token: "t" }, engineFetch: fake.f });
+    const w = (await j("POST", "/api/workspaces", { title: "Часы" })).body;
+    const conv = (await j("POST", "/api/conversations", { agent: "claudexor", workspaceId: w.id })).body;
+    expect(conv.workspaceId).toBe(w.id);
+    expect((await j("GET", `/api/workspaces/${w.id}`)).body.conversations).toEqual([conv.id]);
+    await j("POST", `/api/conversations/${conv.id}/messages`, { content: "изучи репу" });
+    await waitFor(async () => fake.calls.some((c) => c.path.endsWith("/turns")));
+    const dir = join(root, "projects", w.id);
+    expect(existsSync(dir)).toBe(true);
+    expect(fake.calls.find((c) => c.path === "/v2/threads")!.body).toMatchObject({ mode: "agent", workspaceRoot: dir });
+    expect(fake.calls.find((c) => c.path.endsWith("/turns"))!.body.prompt).toContain(`Project folder: ${dir}`);
+    expect((await j("GET", `/api/workspaces/${w.id}`)).body.directoryPath).toBe(dir);
   });
 
   it("maps a delegated workspace inside /workspaces and cancels through the engine", async () => {
@@ -227,5 +297,13 @@ describe("claudexor engine bridge", () => {
     expect(engineText({ type: "harness.event", payload: { type: "message", text: "hi", final: true } })).toEqual({ text: "hi", fragment: false, final: true });
     expect(mapEngineEvent({ type: "something.new", payload: {} })).toEqual([]);
     expect(mapEngineEvent({ type: "run.failed", payload: { error: "boom" } })).toEqual([{ type: "run_failed", message: "boom" }]);
+  });
+});
+
+describe("engine tool events", () => {
+  it("shows web searches as chat tool calls", () => {
+    const tool = { name: "WebSearch", use_id: "u1", target: "WebSearch: esp32 watch", status: "ok", content_summary: "3 results" };
+    expect(mapEngineEvent({ type: "harness.event", payload: { type: "tool_call", tool, payload: { input: { query: "esp32 watch" } } } })).toEqual([{ type: "tool_call_started", toolCallId: "u1", name: "WebSearch: esp32 watch", input: { query: "esp32 watch" } }]);
+    expect(mapEngineEvent({ type: "harness.event", payload: { type: "tool_result", tool } })).toEqual([{ type: "tool_call_completed", toolCallId: "u1", output: "3 results", isError: false }]);
   });
 });

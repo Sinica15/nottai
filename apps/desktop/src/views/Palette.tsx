@@ -14,13 +14,13 @@ export function Palette() {
     else if (h.type === "workspace") go("workspaces", { activeWorkspaceId: h.id });
     else if (h.type === "task") go("today");
     else if (h.type === "inbox") go("inbox");
-    else if (h.type === "message") { api.get<{ id: string }>("/api/search?q=").catch(() => {}); go("chats"); }
+    else if (h.type === "message" && h.conversationId) { close(); void s.select(h.conversationId, h.id); } // the chat panel scrolls to the message
     else go("today");
   };
   const cmds: [string, () => void][] = [
     ["Go to Today", () => go("today")], ["Go to Inbox", () => go("inbox")], ["Go to Calendar", () => go("calendar")], ["Go to Notes", () => go("notes")],
     ["Go to Workspaces", () => go("workspaces")],
-    ["New chat", () => { void s.newChat("claude-code"); close(); }], ["Toggle chat panel", () => { s.set({ chatOpen: !s.chatOpen, paletteOpen: false }); }],
+    ["New chat", () => { s.newChat(); close(); }], ["Toggle chat panel", () => { s.set({ chatOpen: !s.chatOpen, paletteOpen: false }); }],
     ["Theme: " + (s.theme === "dark" ? "light" : "dark"), () => { s.set({ theme: s.theme === "dark" ? "light" : "dark", paletteOpen: false }); }],
   ];
   const shown = cmds.filter(([n]) => n.toLowerCase().includes(q.toLowerCase()));
